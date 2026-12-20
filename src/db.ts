@@ -113,6 +113,19 @@ function toResult(res: any): QueryResult {
  */
 const runningQueries = new Map<string, { connId: string; pid: number }>();
 
+/**
+ * release() returns a promise that rejects with ERR_POSTGRES_CONNECTION_CLOSED
+ * when the reserved connection already died (server restart, idle kill,
+ * pg_terminate_backend). The pool drops a dead connection on its own, and the
+ * caller already gets the real error from the statement, so a failed release
+ * is swallowed rather than left as an unhandled rejection.
+ */
+function releaseQuietly(reserved: { release(): unknown }): void {
+  try {
+    Promise.resolve(reserved.release()).catch(() => {});
+  } catch {}
+}
+
 export async function runQuery(conn: Connection, text: string, runId?: string): Promise<QueryResult> {
   if (!runId) {
     const res = await withReconnect(conn, (client) => client.unsafe(text));
@@ -129,7 +142,7 @@ export async function runQuery(conn: Connection, text: string, runId?: string): 
         runningQueries.delete(runId);
       }
     } finally {
-      reserved.release();
+      releaseQuietly(reserved);
     }
   });
   return toResult(res);
